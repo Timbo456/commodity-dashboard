@@ -6,7 +6,14 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
 $port = 8737
+# The browser gets "localhost" because the watchlist lives in localStorage,
+# which is keyed per origin - switching to 127.0.0.1 would orphan it.
 $url = "http://localhost:$port"
+# The health check must NOT use "localhost": it resolves to ::1 first, the
+# server binds IPv4 only, and the dropped IPv6 packets hang until the timeout
+# rather than being refused. Every check would fail and the launcher would
+# stall ~75s before opening the window.
+$healthUrl = "http://127.0.0.1:$port"
 
 # If a server is already listening on this port (e.g. left over from a
 # previous run), don't spawn a second one.
@@ -15,7 +22,7 @@ $portInUse = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction Si
 
 function Test-Dashboard {
     try {
-        $resp = Invoke-WebRequest -Uri "$url/api/ping" -UseBasicParsing -TimeoutSec 2
+        $resp = Invoke-WebRequest -Uri "$healthUrl/api/ping" -UseBasicParsing -TimeoutSec 2
         return $resp.Content -match '"commodity-dashboard"'
     } catch {
         return $false
@@ -44,14 +51,14 @@ if (-not $portInUse) {
 
     $serverProcess = Start-Process -FilePath $pythonCmd.Source -ArgumentList "server.py" -WindowStyle Hidden -PassThru
 
-    # Wait for the server to start responding, up to 15 seconds.
+    # Wait for the server to start responding, up to ~15 seconds.
     $ready = $false
-    for ($i = 0; $i -lt 30; $i++) {
+    for ($i = 0; $i -lt 60; $i++) {
         if (Test-Dashboard) {
             $ready = $true
             break
         }
-        Start-Sleep -Milliseconds 500
+        Start-Sleep -Milliseconds 250
     }
 }
 
